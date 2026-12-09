@@ -11,11 +11,11 @@ import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.1.0";
  */
 
 const SPEED_KEY = "com.autospin/speed";
+const VERSION = "v3";
 const TICK_MS = 40; // 目标 25 次/秒
 const REFRESH_MS = 5000;
 const STATS_MS = 2000;
 const MAX_IN_FLIGHT = 2; // 同时在飞的更新请求上限
-const REBASE_THRESHOLD = 3; // 角度差超过 3° 视为被手动改过
 
 let sceneReady = false;
 let isGm = false;
@@ -65,7 +65,7 @@ function reportStats() {
   ticks = 0;
   statsStart = now;
   try {
-    channel?.postMessage({ type: "stats", fps, count: phases.size, gm: isGm });
+    channel?.postMessage({ type: "stats", fps, count: phases.size, gm: isGm, version: VERSION });
   } catch (error) {
     /* 统计失败无所谓 */
   }
@@ -133,16 +133,16 @@ async function tick() {
         if (!phase || target === undefined) continue;
 
         const sent = lastSent.get(item.id);
-        if (sent !== undefined && angleDiff(sent, item.rotation) > REBASE_THRESHOLD) {
-          // 有人手动转过：以当前角度为新基准，不硬拉回去
+        // 容差随速度放大：一帧本来就会走 speed*0.04 度，别把它误判成"手动旋转"
+        const tolerance = Math.max(15, Math.abs(phase.speed) * 0.6);
+        if (sent !== undefined && angleDiff(sent, item.rotation) > tolerance) {
+          // 被手动转过：以当前角度为新基准，这一帧照常写入目标角
           phase.base = item.rotation;
           phase.t0 = now;
-          lastSent.set(item.id, item.rotation);
-          continue;
         }
 
-        item.rotation = target;
-        lastSent.set(item.id, target);
+        item.rotation = angleAt(phase, now);
+        lastSent.set(item.id, item.rotation);
       }
     });
     ticks += 1;

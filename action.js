@@ -115,7 +115,7 @@ async function refreshStatus() {
       const value = item.metadata?.[SPEED_KEY];
       return typeof value === "number" && value !== 0;
     }).length;
-    const fpsPart = stats ? ` · ${stats.fps.toFixed(1)} 帧/秒` : "";
+    const fpsPart = stats ? ` · ${stats.fps.toFixed(1)} 帧/秒${stats.version ? ` · ${stats.version}` : ""}` : "";
     els.status.textContent = `旋转中 ${spinning} 个 · 已选中 ${selection?.length ?? 0} 个${fpsPart}`;
   } catch (error) {
     els.status.textContent = "读取场景失败";
