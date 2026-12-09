@@ -31,7 +31,7 @@ export const PRESETS = [
     id: "art2",
     name: "不幸「欢迎来到极端贫困的世界」",
     type: "fade",
-    duration: 1500,
+    duration: 1200,
     color: "#000000",
     label: "#ffffff",
     background:
