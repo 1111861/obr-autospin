@@ -1,241 +1,206 @@
 import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.1.0";
 
 /**
- * 自动旋转 · 后台驱动 v2
+ * 转场 · 后台
  * ------------------------------------------------------------
- * 关键改动（相比 v1）：
- * 1) 角度按"时间 → 绝对角度"计算：angle = base + speed * (now - t0)，
- *    不再依赖上一帧的角度累加，网络慢时也不会累积误差或忽快忽慢。
- * 2) 不再串行等待：允许 2 个更新请求同时在飞，突破 IPC 往返延迟造成的 10 帧瓶颈。
- * 3) 手动旋转道具时会自动"重新基准"，不会被强行拉回去。
+ * GM 往房间元数据写一条触发，所有客户端收到后各自打开 fullScreen modal，
+ * 用本地 CSS 动画播放，不走场景物件的同步通道。
+ *
+ * 支持：
+ *  - audience: "all" | "players"（"players" 时 GM 自己不播）
+ *  - hold: true 保持画面，直到收到 type:"clear" 的触发
+ *  - image: 自定义全屏图片
  */
 
-const SPEED_KEY = "com.autospin/speed";
-const VERSION = "v3";
-const TICK_MS = 40; // 目标 25 次/秒
-const REFRESH_MS = 5000;
-const STATS_MS = 2000;
-const MAX_IN_FLIGHT = 2; // 同时在飞的更新请求上限
+const TRIGGER_KEY = "com.transition/trigger";
+const AUDIO_KEY = "com.transition/audio";
+const MODAL_ID = "com.transition/modal";
+/** 当前这轮转场的令牌，转场页用它判断自己是不是"已经被顶替的旧页面" */
+const TOKEN_KEY = "com.transition/token";
+// 枭熊把 URL 接在"域名根"后面解析，必须带仓库前缀（部署在域名根目录时改成 "/"）
+const BASE = "/obr-transition/";
+const STALE_MS = 15000;
 
-let sceneReady = false;
-let isGm = false;
-let inFlight = 0;
-let ticks = 0;
-let statsStart = performance.now();
-let startup = false;
+let lastTriggerId = null;
+let role = null;
 
-/** id -> { speed, base, t0 } */
-const phases = new Map();
-/** id -> 上一次发出的角度 */
-const lastSent = new Map();
+/** 预加载过的音频（url -> HTMLAudioElement），避免重复创建 */
+const audioCache = new Map();
 
-const channel = (() => {
+/**
+ * 预加载自定义音频：Audio 元素 + HTTP 缓存双管齐下。
+ * 这样播放那一刻是直接从缓存解码，不会现下载。
+ */
+function preloadAudio(url) {
+  if (!url || audioCache.has(url)) return;
+  // 接受 http(s) 绝对地址，也接受 /仓库名/xxx.wav 这种站内路径
+  if (!/^(?:https?:\/\/|\/)/i.test(url)) return;
   try {
-    return new BroadcastChannel("com.autospin/stats");
+    const audio = new Audio(url);
+    audio.preload = "auto";
+    audio.volume = 0;
+    audio.load();
+    audioCache.set(url, audio);
   } catch (error) {
-    return null;
-  }
-})();
-
-function readSpeed(item) {
-  const raw = item?.metadata?.[SPEED_KEY];
-  return typeof raw === "number" && Number.isFinite(raw) && raw !== 0 ? raw : 0;
-}
-
-function wrap(angle) {
-  let value = angle % 360;
-  if (value < 0) value += 360;
-  return value;
-}
-
-function angleDiff(a, b) {
-  const d = Math.abs(a - b) % 360;
-  return d > 180 ? 360 - d : d;
-}
-
-function angleAt(phase, now) {
-  return wrap(phase.base + (phase.speed * (now - phase.t0)) / 1000);
-}
-
-function reportStats() {
-  const now = performance.now();
-  const elapsed = now - statsStart;
-  if (elapsed < STATS_MS) return;
-  const fps = (ticks * 1000) / elapsed;
-  ticks = 0;
-  statsStart = now;
-  try {
-    channel?.postMessage({ type: "stats", fps, count: phases.size, gm: isGm, version: VERSION });
-  } catch (error) {
-    /* 统计失败无所谓 */
-  }
-}
-
-function syncBadge() {
-  try {
-    OBR.action.setBadgeText(phases.size > 0 ? String(phases.size) : undefined);
-  } catch (error) {
-    /* badge 只是装饰 */
-  }
-}
-
-async function refresh() {
-  if (!sceneReady) {
-    phases.clear();
-    lastSent.clear();
-    syncBadge();
-    return;
+    /* 创建失败不影响功能 */
   }
   try {
-    const items = await OBR.scene.items.getItems();
-    const now = performance.now();
-    const seen = new Set();
-    for (const item of items) {
-      const speed = readSpeed(item);
-      if (speed === 0) continue;
-      seen.add(item.id);
-      const existing = phases.get(item.id);
-      if (!existing || existing.speed !== speed) {
-        phases.set(item.id, { speed, base: item.rotation, t0: now });
-        lastSent.set(item.id, item.rotation);
-      }
-    }
-    for (const id of [...phases.keys()]) {
-      if (!seen.has(id)) {
-        phases.delete(id);
-        lastSent.delete(id);
-      }
-    }
+    void fetch(url, { cache: "force-cache" });
   } catch (error) {
-    /* 场景切换中读取失败，下一轮再试 */
+    /* fetch 失败（比如跨域）也不影响 <audio> 自己加载 */
   }
-  syncBadge();
-}
-
-async function tick() {
-  if (!sceneReady || !isGm || phases.size === 0) return;
-  if (inFlight >= MAX_IN_FLIGHT) return;
-
-  const now = performance.now();
-  const ids = [];
-  const targets = new Map();
-  for (const [id, phase] of phases) {
-    ids.push(id);
-    targets.set(id, angleAt(phase, now));
-  }
-
-  inFlight += 1;
-  try {
-    await OBR.scene.items.updateItems(ids, (items) => {
-      for (const item of items) {
-        const phase = phases.get(item.id);
-        const target = targets.get(item.id);
-        if (!phase || target === undefined) continue;
-
-        const sent = lastSent.get(item.id);
-        // 容差随速度放大：一帧本来就会走 speed*0.04 度，别把它误判成"手动旋转"
-        const tolerance = Math.max(15, Math.abs(phase.speed) * 0.6);
-        if (sent !== undefined && angleDiff(sent, item.rotation) > tolerance) {
-          // 被手动转过：以当前角度为新基准，这一帧照常写入目标角
-          phase.base = item.rotation;
-          phase.t0 = now;
-        }
-
-        item.rotation = angleAt(phase, now);
-        lastSent.set(item.id, item.rotation);
-      }
-    });
-    ticks += 1;
-  } catch (error) {
-    /* 道具可能被删掉：等下一次 refresh */
-  } finally {
-    inFlight -= 1;
-  }
-  reportStats();
-}
-
-function startInterval() {
-  if (startup) return;
-  startup = true;
-  setInterval(() => {
-    void tick();
-  }, TICK_MS);
-}
-
-function startBlobWorker() {
-  try {
-    const source =
-      "let t=null;onmessage=(e)=>{const d=e.data;if(d&&d.type==='start'){clearInterval(t);t=setInterval(()=>postMessage('tick'),d.ms||40);}else if(d==='stop'){clearInterval(t);t=null;}};";
-    const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
-    const worker = new Worker(url);
-    worker.onmessage = () => {
-      void tick();
-    };
-    worker.onerror = () => {
-      worker.terminate();
-      startInterval();
-    };
-    worker.postMessage({ type: "start", ms: TICK_MS });
-    return true;
-  } catch (error) {
-    return false;
-  }
-}
-
-function startTicker() {
-  try {
-    const worker = new Worker("./ticker.js");
-    let fellBack = false;
-    worker.onmessage = (event) => {
-      if (event.data === "tick") void tick();
-    };
-    worker.onerror = () => {
-      if (fellBack) return;
-      fellBack = true;
-      try {
-        worker.terminate();
-      } catch (error) {
-        /* ignore */
-      }
-      if (!startBlobWorker()) startInterval();
-    };
-    worker.postMessage({ type: "start", ms: TICK_MS });
-    return;
-  } catch (error) {
-    /* 继续尝试下一种 */
-  }
-
-  if (startBlobWorker()) return;
-  startInterval();
 }
 
 OBR.onReady(async () => {
   try {
-    isGm = (await OBR.player.getRole()) === "GM";
+    role = await OBR.player.getRole();
   } catch (error) {
-    isGm = true;
+    role = null;
   }
 
-  OBR.scene.onReadyChange((ready) => {
-    sceneReady = ready;
-    if (!ready) {
-      phases.clear();
-      lastSent.clear();
-      syncBadge();
-    } else {
-      void refresh();
+  OBR.room.onMetadataChange(handle);
+  try {
+    handle(await OBR.room.getMetadata());
+  } catch (error) {
+    /* 读不到就只靠 onChange */
+  }
+
+  void warmUp();
+});
+
+/**
+ * 预加载：玩家一进房间（扩展加载时）就把转场页和预设模块拉进浏览器缓存，
+ * 这样 GM 点播放时是"秒开"，不是临时下载。
+ */
+async function warmUp() {
+  try {
+    await fetch(`${BASE}transition.html`, { cache: "force-cache" });
+  } catch (error) {
+    /* 预热失败不影响功能 */
+  }
+  try {
+    const mod = await import(`${BASE}presets.js`);
+    for (const preset of mod.PRESETS || []) {
+      // 如果以后预设里用了 url(...) 背景图，这里提前解码好
+      const source = String(preset.background || "");
+      const match = source.match(/url\(\s*["']?([^"')]+)["']?\s*\)/);
+      if (match) {
+        const img = new Image();
+        img.src = match[1];
+        // 不只是下载，顺便把首帧解码好，播放时就不会卡一下
+        if (typeof img.decode === "function") {
+          img.decode().catch(() => {});
+        }
+      }
+    }
+    // 音频预设也一起预热（目前只有「符卡展开」）
+    for (const audioPreset of mod.AUDIO_PRESETS || []) {
+      preloadAudio(audioPreset.url);
+    }
+  } catch (error) {
+    /* 预热失败不影响功能 */
+  }
+}
+
+function handle(metadata) {
+  // 先把自定义音频预热（GM 选过一次之后，所有客户端进房间就会加载它）
+  const audio = metadata?.[AUDIO_KEY];
+  if (typeof audio === "string") preloadAudio(audio);
+
+  const trigger = metadata?.[TRIGGER_KEY];
+  if (!trigger || typeof trigger !== "object" || !trigger.id) return;
+  if (trigger.id === lastTriggerId) return;
+
+  lastTriggerId = trigger.id;
+
+  if (trigger.type === "clear") {
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch (error) {
+      /* ignore */
+    }
+    void closeModal();
+    return;
+  }
+
+  // 拒绝重播很久以前的触发（比如刚进房间）
+  if (Date.now() - Number(trigger.at || 0) > STALE_MS) return;
+
+  // 「仅玩家」：GM 端不播
+  if (trigger.audience === "players" && role === "GM") return;
+
+  void play(trigger);
+}
+
+function buildUrl(trigger) {
+  const params = new URLSearchParams({
+    type: String(trigger.type || "fade"),
+    duration: String(trigger.duration || 1200),
+    color: String(trigger.color || "#000000"),
+    id: MODAL_ID,
+  });
+  if (trigger.text) params.set("text", String(trigger.text));
+  if (trigger.image) params.set("image", String(trigger.image));
+  if (trigger.preset) params.set("preset", String(trigger.preset));
+  if (trigger.id) params.set("token", String(trigger.id));
+  if (trigger.sound && trigger.sound !== "none") params.set("sound", String(trigger.sound));
+  if (typeof trigger.volume === "number") params.set("volume", String(trigger.volume));
+  if (trigger.hold) params.set("hold", "1");
+  return `${BASE}transition.html?${params.toString()}`;
+}
+
+async function closeModal() {
+  try {
+    await OBR.modal.close(MODAL_ID);
+  } catch (error) {
+    /* 没有打开中的 modal 会报错，忽略 */
+  }
+}
+
+/** open/close 串行化，避免连续点击时两个操作互相打架 */
+let modalQueue = Promise.resolve();
+
+function queueModal(task) {
+  modalQueue = modalQueue.then(task).catch(() => {});
+  return modalQueue;
+}
+
+async function play(trigger) {
+  const token = String(trigger.id || Date.now());
+
+  await queueModal(async () => {
+    try {
+      localStorage.setItem(TOKEN_KEY, token);
+    } catch (error) {
+      /* 隐私模式可能禁用 localStorage，忽略 */
+    }
+
+    await closeModal();
+    await new Promise((resolve) => {
+      setTimeout(resolve, 60);
+    });
+
+    const modal = {
+      id: MODAL_ID,
+      url: buildUrl(trigger),
+      fullScreen: true,
+      hideBackdrop: true,
+      hidePaper: true,
+      disablePointerEvents: true,
+    };
+
+    try {
+      await OBR.modal.open(modal);
+    } catch (error) {
+      // 偶发的"上一个还没关干净"，等一下重试一次
+      await new Promise((resolve) => {
+        setTimeout(resolve, 250);
+      });
+      try {
+        await OBR.modal.open(modal);
+      } catch (retryError) {
+        /* 真打不开就算了 */
+      }
     }
   });
-
-  try {
-    sceneReady = await OBR.scene.isReady();
-  } catch (error) {
-    sceneReady = false;
-  }
-
-  await refresh();
-  setInterval(() => {
-    void refresh();
-  }, REFRESH_MS);
-  startTicker();
-});
+}

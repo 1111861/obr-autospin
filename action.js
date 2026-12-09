@@ -1,128 +1,429 @@
 import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.1.0";
+import { PRESETS, AUDIO_PRESETS, findPreset } from "./presets.js";
+import { listAutomations, switchToPhase } from "./phases.js";
 
 /**
- * 自动旋转 · 控制面板
- * 只负责往 item.metadata 里写/删 speed，真正的旋转在 background.js 里跑。
+ * 转场 · 控制面板
+ * 触发写进房间元数据，所有客户端各自打开全屏 modal 播放。
  */
 
-const SPEED_KEY = "com.autospin/speed";
+const TRIGGER_KEY = "com.transition/trigger";
+const AUDIO_KEY = "com.transition/audio";
+const MODAL_ID = "com.transition/modal";
+// 枭熊把 URL 接在"域名根"后面解析，必须带仓库前缀（部署在域名根目录时改成 "/"）
+const BASE = "/obr-transition/";
 
 const els = {
-  speed: document.getElementById("speed"),
-  speedOut: document.getElementById("speedOut"),
-  cw: document.getElementById("cw"),
-  ccw: document.getElementById("ccw"),
-  stopSelected: document.getElementById("stopSelected"),
-  stopAll: document.getElementById("stopAll"),
+  types: [...document.querySelectorAll("button.type")],
+  preset: document.getElementById("preset"),
+  imageRow: document.getElementById("imageRow"),
+  image: document.getElementById("image"),
+  text: document.getElementById("text"),
+  duration: document.getElementById("duration"),
+  durationOut: document.getElementById("durationOut"),
+  color: document.getElementById("color"),
+  sound: document.getElementById("sound"),
+  audioRow: document.getElementById("audioRow"),
+  audio: document.getElementById("audio"),
+  volume: document.getElementById("volume"),
+  volumeOut: document.getElementById("volumeOut"),
+  audience: [...document.querySelectorAll(".seg-btn")],
+  automation: document.getElementById("automation"),
+  phase: document.getElementById("phase"),
+  phaseHint: document.getElementById("phaseHint"),
+  reloadAutomations: document.getElementById("reloadAutomations"),
+  hold: document.getElementById("hold"),
+  play: document.getElementById("play"),
+  preview: document.getElementById("preview"),
+  clear: document.getElementById("clear"),
   status: document.getElementById("status"),
 };
 
-let speed = Number(els.speed.value);
-let stats = null;
+let type = "fade";
+let duration = Number(els.duration.value);
+let color = els.color.value;
+let audience = "all";
+let presetId = "";
+let sound = "none";
+let volume = Number(els.volume.value) / 100;
+let isGm = false;
+let lastPlayAt = 0;
 
-const channel = (() => {
-  try {
-    return new BroadcastChannel("com.autospin/stats");
-  } catch (error) {
-    return null;
-  }
-})();
-
-channel?.addEventListener("message", (event) => {
-  const data = event.data;
-  if (!data || data.type !== "stats") return;
-  stats = data;
-  void refreshStatus();
-});
+function effectiveSound() {
+  if (sound !== "custom") return sound;
+  const url = els.audio.value.trim();
+  return /^https?:\/\//i.test(url) ? url : "none";
+}
 
 function notify(message, variant = "DEFAULT") {
   OBR.notification.show(message, variant).catch(() => {});
 }
 
-function renderSpeed() {
-  els.speedOut.textContent = `${speed}°/s`;
-}
-
-async function applyDirection(sign) {
+function makeId() {
   try {
-    const selection = await OBR.player.getSelection();
-    if (!selection || selection.length === 0) {
-      notify("请先在场景里选中要旋转的道具", "WARNING");
-      return;
-    }
-    await OBR.scene.items.updateItems(selection, (items) => {
-      for (const item of items) {
-        item.metadata[SPEED_KEY] = sign * speed;
-      }
-    });
-    await refreshStatus();
+    return crypto.randomUUID();
   } catch (error) {
-    notify("设置失败：请确认场景已打开、道具未锁定给他人", "ERROR");
+    return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
 }
 
-async function stopSelected() {
+function buildUrl(trigger) {
+  const params = new URLSearchParams({
+    type: String(trigger.type || "fade"),
+    duration: String(trigger.duration || 1200),
+    color: String(trigger.color || "#000000"),
+    id: MODAL_ID,
+  });
+  if (trigger.text) params.set("text", String(trigger.text));
+  if (trigger.image) params.set("image", String(trigger.image));
+  if (trigger.preset) params.set("preset", String(trigger.preset));
+  if (trigger.id) params.set("token", String(trigger.id));
+  if (trigger.sound && trigger.sound !== "none") params.set("sound", String(trigger.sound));
+  if (typeof trigger.volume === "number") params.set("volume", String(trigger.volume));
+  if (trigger.hold) params.set("hold", "1");
+  return `${BASE}transition.html?${params.toString()}`;
+}
+
+async function closeModal() {
   try {
-    const selection = await OBR.player.getSelection();
-    if (!selection || selection.length === 0) {
-      notify("先选中要停止的道具", "WARNING");
-      return;
-    }
-    await OBR.scene.items.updateItems(selection, (items) => {
-      for (const item of items) {
-        delete item.metadata[SPEED_KEY];
-      }
-    });
-    await refreshStatus();
+    await OBR.modal.close(MODAL_ID);
   } catch (error) {
-    notify("停止失败", "ERROR");
+    /* 没有打开中的 modal 会报错，忽略 */
   }
 }
 
-async function stopAll() {
+async function openModal(url, token) {
   try {
-    const items = await OBR.scene.items.getItems();
-    const ids = items
-      .filter((item) => typeof item.metadata?.[SPEED_KEY] === "number")
-      .map((item) => item.id);
-    if (ids.length === 0) {
-      notify("没有正在旋转的道具", "INFO");
-      return;
-    }
-    await OBR.scene.items.updateItems(ids, (drafts) => {
-      for (const item of drafts) {
-        delete item.metadata[SPEED_KEY];
-      }
-    });
-    await refreshStatus();
+    localStorage.setItem("com.transition/token", token);
   } catch (error) {
-    notify("停止失败", "ERROR");
+    /* 隐私模式可能禁用 localStorage */
+  }
+
+  await closeModal();
+  await new Promise((resolve) => {
+    setTimeout(resolve, 60);
+  });
+
+  const modal = {
+    id: MODAL_ID,
+    url,
+    fullScreen: true,
+    hideBackdrop: true,
+    hidePaper: true,
+    disablePointerEvents: true,
+  };
+
+  try {
+    await OBR.modal.open(modal);
+  } catch (error) {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 250);
+    });
+    await OBR.modal.open(modal);
   }
 }
 
-async function refreshStatus() {
+function currentTrigger(extra = {}) {
+  return {
+    id: makeId(),
+    type,
+    duration,
+    color,
+    text: els.text.value.trim(),
+    image: els.image.value.trim(),
+    preset: presetId,
+    sound: effectiveSound(),
+    volume,
+    audience,
+    hold: els.hold.checked,
+    at: Date.now(),
+    ...extra,
+  };
+}
+
+async function play() {
+  if (!isGm) {
+    notify("只有 GM 能广播转场", "WARNING");
+    return;
+  }
+
+  // 连点保护：太密的点击会被枭熊的元数据写入节流掉，看起来就像"没反应"
+  const now = Date.now();
+  if (now - lastPlayAt < 400) return;
+  lastPlayAt = now;
+
+  // 先切 Phases Automated 的阶段，再放转场（转场盖住切换过程更自然）
+  const automationId = els.automation.value;
+  if (automationId) {
+    try {
+      await switchToPhase(automationId, Number(els.phase.value) || 1);
+      await refreshAutomations();
+    } catch (error) {
+      notify(error?.message || "阶段切换失败", "WARNING");
+    }
+  }
+
+  try {
+    await OBR.room.setMetadata({ [TRIGGER_KEY]: currentTrigger() });
+  } catch (error) {
+    notify("广播失败（可能没有权限）", "ERROR");
+  }
+}
+
+async function preview() {
+  try {
+    const trigger = currentTrigger();
+    await openModal(buildUrl(trigger), trigger.id);
+  } catch (error) {
+    notify("预览失败，检查场景是否已打开", "ERROR");
+  }
+}
+
+async function clear() {
+  if (!isGm) {
+    notify("只有 GM 能解除", "WARNING");
+    return;
+  }
+  try {
+    await OBR.room.setMetadata({
+      [TRIGGER_KEY]: { id: makeId(), type: "clear", at: Date.now() },
+    });
+    try {
+      localStorage.removeItem("com.transition/token");
+    } catch (error) {
+      /* ignore */
+    }
+    await closeModal();
+  } catch (error) {
+    notify("解除失败", "ERROR");
+  }
+}
+
+function renderType() {
+  for (const button of els.types) {
+    button.classList.toggle("active", button.dataset.type === type);
+  }
+  els.imageRow.classList.toggle("hidden", type !== "custom");
+}
+
+function renderDuration() {
+  els.durationOut.textContent = `${(duration / 1000).toFixed(1)}s`;
+}
+
+function renderVolume() {
+  els.volumeOut.textContent = `${Math.round(volume * 100)}%`;
+}
+
+function renderAudio() {
+  els.audioRow.classList.toggle("hidden", sound !== "custom");
+}
+
+/**
+ * 把自定义音频地址写进房间元数据：所有客户端（包括刚进房间的）会据此预加载，
+ * 而不是等到播放那一刻才下载。
+ */
+async function publishAudio() {
+  if (!isGm) return;
+  const source = effectiveSound();
+  const url = /^https?:\/\//i.test(source) ? source : "";
+  try {
+    await OBR.room.setMetadata({ [AUDIO_KEY]: url });
+  } catch (error) {
+    /* 没权限就算了，不影响播放 */
+  }
+}
+
+function renderAudience() {
+  for (const button of els.audience) {
+    button.classList.toggle("active", button.dataset.audience === audience);
+  }
+  els.play.textContent = audience === "players" ? "播放给玩家" : "播放给所有人";
+}
+
+function renderStatus() {
+  els.status.textContent = isGm
+    ? "GM · 广播会对房间里的人生效；「仅玩家」时你自己不会看到画面"
+    : "玩家 · 只能本地预览，不能广播";
+}
+
+let automationsCache = [];
+
+async function refreshAutomations() {
+  const result = await listAutomations();
+  automationsCache = result.automations;
+  const previous = els.automation.value;
+
+  els.automation.innerHTML = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = "不联动";
+  els.automation.appendChild(none);
+
+  for (const automation of automationsCache) {
+    const option = document.createElement("option");
+    option.value = automation.id;
+    const total = Number(automation.totalPhases) || 1;
+    option.textContent = `${automation.name || "未命名"}（${automation.currentPhase}/${total}）`;
+    els.automation.appendChild(option);
+  }
+
+  if (automationsCache.some((item) => item.id === previous)) {
+    els.automation.value = previous;
+  }
+  onAutomationChange();
+}
+
+/** 记住每个自动化上次选的阶段，切回来时保持原选择 */
+const phaseChoices = new Map();
+
+function onAutomationChange() {
+  const automation = automationsCache.find((item) => item.id === els.automation.value);
+  els.phase.innerHTML = "";
+
+  if (!automation) {
+    els.phaseHint.textContent = "—";
+    return;
+  }
+
+  const total = Number(automation.totalPhases) || 1;
+  const current = Number(automation.currentPhase) || 1;
+  const saved = phaseChoices.get(automation.id);
+  const selected =
+    Number.isFinite(saved) && saved >= 1 && saved <= total ? saved : current;
+
+  for (let phase = 1; phase <= total; phase += 1) {
+    const option = document.createElement("option");
+    option.value = String(phase);
+    option.textContent = `阶段 ${phase}`;
+    els.phase.appendChild(option);
+  }
+
+  els.phase.value = String(selected);
+  els.phaseHint.textContent = `当前 ${current} / 共 ${total}`;
+}
+
+els.types.forEach((button) => {
+  button.addEventListener("click", () => {
+    type = button.dataset.type || "fade";
+    renderType();
+  });
+});
+
+els.audience.forEach((button) => {
+  button.addEventListener("click", () => {
+    audience = button.dataset.audience || "all";
+    renderAudience();
+  });
+});
+
+els.duration.addEventListener("input", () => {
+  duration = Number(els.duration.value);
+  renderDuration();
+});
+
+els.color.addEventListener("input", () => {
+  color = els.color.value;
+});
+
+els.hold.addEventListener("change", () => {
+  els.duration.disabled = els.hold.checked;
+});
+
+els.sound.addEventListener("change", () => {
+  sound = els.sound.value;
+  renderAudio();
+  void publishAudio();
+});
+
+els.audio.addEventListener("change", () => {
+  void publishAudio();
+});
+
+els.volume.addEventListener("input", () => {
+  volume = Number(els.volume.value) / 100;
+  renderVolume();
+});
+
+els.play.addEventListener("click", () => void play());
+els.preview.addEventListener("click", () => void preview());
+els.clear.addEventListener("click", () => void clear());
+els.automation.addEventListener("change", onAutomationChange);
+els.phase.addEventListener("change", () => {
+  const id = els.automation.value;
+  if (id) phaseChoices.set(id, Number(els.phase.value));
+});
+els.reloadAutomations.addEventListener("click", () => void refreshAutomations());
+
+function populatePresets() {
+  for (const preset of PRESETS) {
+    const option = document.createElement("option");
+    option.value = preset.id;
+    option.textContent = preset.name;
+    els.preset.appendChild(option);
+  }
+}
+
+/** 音频预设插在「自定义音频」前面 */
+function populateAudioPresets() {
+  const customOption = els.sound.lastElementChild;
+  for (const preset of AUDIO_PRESETS) {
+    const option = document.createElement("option");
+    option.value = preset.url;
+    option.textContent = preset.name;
+    els.sound.insertBefore(option, customOption);
+  }
+}
+
+function applyPreset(id) {
+  presetId = id || "";
+  const preset = findPreset(presetId);
+  if (!preset) return;
+  type = preset.type;
+  duration = preset.duration;
+  color = preset.color;
+  els.duration.value = String(duration);
+  els.color.value = color;
+  if (preset.text) els.text.value = preset.text;
+  if (preset.sound) {
+    sound = preset.sound;
+    els.sound.value = sound;
+    renderAudio();
+  }
+  renderType();
+  renderDuration();
+}
+
+els.preset.addEventListener("change", () => {
+  applyPreset(els.preset.value);
+});
+
+populatePresets();
+populateAudioPresets();
+
+renderType();
+renderDuration();
+renderVolume();
+renderAudio();
+renderAudience();
+
+OBR.onReady(async () => {
+  try {
+    isGm = (await OBR.player.getRole()) === "GM";
+  } catch (error) {
+    isGm = false;
+  }
+
+  els.play.disabled = !isGm;
+  els.clear.disabled = !isGm;
+  renderStatus();
+
   try {
     const ready = await OBR.scene.isReady();
-    if (!ready) {
-      els.status.textContent = "请先打开一个场景";
-      return;
-    }
-    const [items, selection] = await Promise.all([
-      OBR.scene.items.getItems(),
-      OBR.player.getSelection(),
-    ]);
-    const spinning = items.filter((item) => {
-      const value = item.metadata?.[SPEED_KEY];
-      return typeof value === "number" && value !== 0;
-    }).length;
-    const fpsPart = stats ? ` · ${stats.fps.toFixed(1)} 帧/秒${stats.version ? ` · ${stats.version}` : ""}` : "";
-    els.status.textContent = `旋转中 ${spinning} 个 · 已选中 ${selection?.length ?? 0} 个${fpsPart}`;
+    if (ready) await refreshAutomations();
   } catch (error) {
-    els.status.textContent = "读取场景失败";
+    /* 没打开场景时保持空列表 */
   }
-}
 
-async function applyTheme() {
   try {
     const theme = await OBR.theme.getTheme();
     const style = document.documentElement.style;
@@ -132,25 +433,6 @@ async function applyTheme() {
     style.setProperty("--primary", theme.primary.main);
     style.setProperty("--primary-fg", theme.primary.contrastText);
   } catch (error) {
-    /* 主题读不到就用默认深色 */
+    /* 用默认深色 */
   }
-}
-
-els.speed.addEventListener("input", () => {
-  speed = Number(els.speed.value);
-  renderSpeed();
-});
-els.cw.addEventListener("click", () => void applyDirection(1));
-els.ccw.addEventListener("click", () => void applyDirection(-1));
-els.stopSelected.addEventListener("click", () => void stopSelected());
-els.stopAll.addEventListener("click", () => void stopAll());
-
-renderSpeed();
-
-OBR.onReady(async () => {
-  await applyTheme();
-  await refreshStatus();
-  setInterval(() => {
-    void refreshStatus();
-  }, 1000);
 });

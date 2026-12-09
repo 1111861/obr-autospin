@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>转场</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        pointer-events: none;
+      }
+
+      #veil {
+        position: fixed;
+        inset: 0;
+        background: var(--c, #000);
+        opacity: 0;
+        will-change: opacity, transform, clip-path;
+      }
+
+      #label {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 6vw;
+        color: var(--label, #fff);
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", serif;
+        font-size: clamp(22px, 4.2vw, 56px);
+        font-weight: 600;
+        letter-spacing: 0.18em;
+        text-shadow: 0 4px 30px rgba(0, 0, 0, 0.45);
+        opacity: 0;
+        will-change: opacity, transform;
+      }
+
+      @keyframes fade {
+        0% { opacity: 0; }
+        35% { opacity: 1; }
+        65% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+
+      @keyframes flash {
+        0% { opacity: 0; }
+        12% { opacity: 1; }
+        38% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+
+      @keyframes iris {
+        0% { clip-path: circle(150% at 50% 50%); }
+        40% { clip-path: circle(0% at 50% 50%); }
+        60% { clip-path: circle(0% at 50% 50%); }
+        100% { clip-path: circle(150% at 50% 50%); }
+      }
+
+      @keyframes wipe {
+        0% { transform: translateX(-101%); }
+        40% { transform: translateX(0); }
+        60% { transform: translateX(0); }
+        100% { transform: translateX(101%); }
+      }
+
+      @keyframes fadeIn {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+
+      @keyframes irisIn {
+        from { clip-path: circle(150% at 50% 50%); }
+        to { clip-path: circle(0% at 50% 50%); }
+      }
+
+      @keyframes wipeIn {
+        from { transform: translateX(-101%); }
+        to { transform: translateX(0); }
+      }
+
+      @keyframes labelIn {
+        from { opacity: 0; transform: translateY(6px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+
+      @keyframes labelFull {
+        0%, 30% { opacity: 0; }
+        45%, 60% { opacity: 1; }
+        75%, 100% { opacity: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="veil"></div>
+    <div id="label"></div>
+
+    <script type="module">
+      import { findPreset } from "./presets.js";
+
+      const params = new URLSearchParams(location.search);
+      const preset = findPreset(params.get("preset") || "");
+
+      const rawType = params.get("type") || (preset && preset.type) || "fade";
+      const type = ["fade", "flash", "iris", "wipe", "custom"].includes(rawType) ? rawType : "fade";
+      const duration = Math.max(
+        300,
+        Math.min(6000, Number(params.get("duration")) || (preset && preset.duration) || 1200)
+      );
+      const color = params.get("color") || (preset && preset.color) || (type === "flash" ? "#ffffff" : "#000000");
+      const labelColor = (preset && preset.label) || "#ffffff";
+      const text = params.get("text") || (preset && preset.text) || "";
+      const image = params.get("image") || "";
+      const hold = params.get("hold") === "1";
+      const modalId = params.get("id") || "com.transition/modal";
+      const sound = params.get("sound") || (preset && preset.sound) || "none";
+      const volume = Math.min(1, Math.max(0, Number(params.get("volume") ?? 0.7)));
+      const token = params.get("token") || "";
+
+      const veil = document.getElementById("veil");
+      const label = document.getElementById("label");
+
+      document.documentElement.style.setProperty("--c", color);
+      document.documentElement.style.setProperty("--label", labelColor);
+
+      if (image) {
+        // 手动填的图片优先于预设
+        veil.style.background = `#000 url("${image.replace(/"/g, "%22")}") center / cover no-repeat`;
+      } else if (preset && preset.background) {
+        veil.style.background = preset.background;
+      }
+
+      // 淡入类从 0 开始；圆形/卷帘需要底图本来就"存在"
+      const startsInvisible = type === "fade" || type === "flash" || type === "custom";
+      veil.style.opacity = startsInvisible ? "0" : "1";
+
+      const fullName = type === "custom" ? "fade" : type;
+      const inName = type === "iris" ? "irisIn" : type === "wipe" ? "wipeIn" : "fadeIn";
+      const inMs = Math.max(250, Math.round(duration * 0.5));
+
+      /** 等背景图（GIF）真正解码完成再开动画，否则第一帧会糊一下 */
+      async function waitForBackground() {
+        const source = image || (preset && preset.background) || "";
+        const match = String(source).match(/url\(\s*["']?([^"')]+)["']?\s*\)/);
+        if (!match) return;
+        try {
+          const probe = new Image();
+          probe.src = match[1];
+          const decode =
+            typeof probe.decode === "function" ? probe.decode() : Promise.resolve();
+          await Promise.race([
+            decode.catch(() => {}),
+            new Promise((resolve) => {
+              setTimeout(resolve, 600);
+            }),
+          ]);
+        } catch (error) {
+          /* 解码失败也照常播 */
+        }
+      }
+
+      function startAnimation() {
+        if (hold) {
+          veil.style.animation = `${inName} ${inMs}ms ease-out forwards`;
+          if (text) {
+            label.textContent = text;
+            label.style.animation = `labelIn ${Math.max(250, inMs * 0.8)}ms ease-out ${Math.round(
+              inMs * 0.35
+            )}ms forwards`;
+          }
+          return;
+        }
+        veil.style.animation = `${fullName} ${duration}ms ease-in-out forwards`;
+        if (text) {
+          label.textContent = text;
+          label.style.animation = `labelFull ${duration}ms ease-in-out forwards`;
+        }
+
+        // GIF 会自己循环，淡出时正好可能跳到第一帧。
+        // 在"遮罩完全不透明、刚开始淡出"的瞬间换成纯色，重新循环就看不见了。
+        // 只对图片背景这么做；渐变背景不需要（换了颜色反而会突变）。
+        const backgroundSource = String(image || (preset && preset.background) || "");
+        if (/url\(/i.test(backgroundSource)) {
+          const swapRatio =
+            type === "flash" ? 0.4 : type === "iris" || type === "wipe" ? 0.62 : 0.66;
+          setTimeout(() => {
+            veil.style.backgroundImage = "none";
+            veil.style.backgroundColor = color;
+          }, Math.round(duration * swapRatio));
+        }
+      }
+
+      const hasSound =
+        sound === "bell" ||
+        sound === "boom" ||
+        sound === "whoosh" ||
+        /^(?:https?:\/\/|\/)/i.test(sound);
+
+      let OBR = null;
+      try {
+        OBR = (await import("https://esm.sh/@owlbear-rodeo/sdk@3.1.0")).default;
+      } catch (error) {
+        OBR = null;
+      }
+
+      // 背景解码完再开动画，避免开头糊一下（最多等 600ms）
+      await waitForBackground();
+      startAnimation();
+
+      let closed = false;
+      let animationDone = hold; // 保持模式不自动收场
+      let audioDone = !hasSound;
+
+      function finish() {
+        if (closed) return;
+        closed = true;
+
+        // 如果已经被新一轮转场顶替，旧页面不许把新的关掉
+        try {
+          const current = localStorage.getItem("com.transition/token");
+          if (current && token && current !== token) return;
+        } catch (error) {
+          /* localStorage 不可用时不做保护 */
+        }
+
+        try {
+          OBR?.modal.close(modalId);
+        } catch (error) {
+          /* 关不掉也无所谓，下一次播放会先 close */
+        }
+      }
+
+      /** 动画放完 **且** 音频播完，才收 modal —— 否则关掉 modal 会把声音一起掐断 */
+      function maybeFinish() {
+        if (hold) return;
+        if (animationDone && audioDone) finish();
+      }
+
+      function markAudioDone() {
+        audioDone = true;
+        maybeFinish();
+      }
+
+      /** 内置音效：实时合成，不需要任何音频文件 */
+      function playSynth(kind) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) {
+          markAudioDone();
+          return;
+        }
+        try {
+          const ctx = new Ctx();
+          if (ctx.state === "suspended") {
+            ctx.resume().catch(() => {});
+          }
+          const now = ctx.currentTime;
+          const master = ctx.createGain();
+          master.gain.value = Math.max(0, volume);
+          master.connect(ctx.destination);
+
+          if (kind === "bell") {
+            [880, 1320, 1760].forEach((freq, index) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = "sine";
+              osc.frequency.value = freq;
+              gain.gain.setValueAtTime(0.45 / (index + 1), now);
+              gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.6);
+              osc.connect(gain);
+              gain.connect(master);
+              osc.start(now);
+              osc.stop(now + 1.7);
+            });
+          } else if (kind === "boom") {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(120, now);
+            osc.frequency.exponentialRampToValueAtTime(34, now + 0.8);
+            gain.gain.setValueAtTime(0.9, now);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.0);
+            osc.connect(gain);
+            gain.connect(master);
+            osc.start(now);
+            osc.stop(now + 1.05);
+          } else if (kind === "whoosh") {
+            const length = Math.floor(ctx.sampleRate * 0.8);
+            const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < length; i += 1) {
+              data[i] = (Math.random() * 2 - 1) * (1 - i / length);
+            }
+            const source = ctx.createBufferSource();
+            source.buffer = buffer;
+            const filter = ctx.createBiquadFilter();
+            filter.type = "bandpass";
+            filter.frequency.setValueAtTime(300, now);
+            filter.frequency.exponentialRampToValueAtTime(2400, now + 0.7);
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(0.6, now);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.85);
+            source.connect(filter);
+            filter.connect(gain);
+            gain.connect(master);
+            source.start(now);
+          }
+
+          const tail = kind === "bell" ? 1900 : kind === "boom" ? 1200 : 1000;
+          setTimeout(() => {
+            markAudioDone();
+            try {
+              ctx.close();
+            } catch (error) {
+              /* ignore */
+            }
+          }, tail);
+        } catch (error) {
+          markAudioDone();
+        }
+      }
+
+      /** 自定义音频：播到自然结束再收 modal */
+      function playCustom(url) {
+        try {
+          const audio = new Audio(url);
+          audio.volume = Math.max(0, Math.min(1, volume));
+          audio.addEventListener("ended", markAudioDone);
+          audio.addEventListener("error", markAudioDone);
+          const promise = audio.play();
+          if (promise && typeof promise.catch === "function") {
+            promise.catch(() => {
+              /* 被自动播放策略拦了就静音，但仍然照常收场 */
+              markAudioDone();
+            });
+          }
+          // 兜底：音频卡住/无限长时，最多等 20 秒
+          setTimeout(markAudioDone, 20000);
+        } catch (error) {
+          markAudioDone();
+        }
+      }
+
+      if (sound === "bell" || sound === "boom" || sound === "whoosh") {
+        playSynth(sound);
+      } else if (/^(?:https?:\/\/|\/)/i.test(sound)) {
+        playCustom(sound);
+      }
+
+      if (!hold) {
+        veil.addEventListener("animationend", () => {
+          animationDone = true;
+          maybeFinish();
+        });
+        // 兜底：动画事件没触发（标签页被挂起等）也要继续
+        setTimeout(() => {
+          animationDone = true;
+          maybeFinish();
+        }, duration + 1500);
+      }
+    </script>
+  </body>
+</html>

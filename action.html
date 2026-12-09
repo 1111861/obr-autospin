@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>自动旋转</title>
+    <title>转场</title>
     <style>
       :root {
         --bg: #1f2124;
@@ -44,7 +44,7 @@
         gap: 8px;
       }
 
-      h1 span.dot {
+      h1 .dot {
         width: 8px;
         height: 8px;
         border-radius: 50%;
@@ -55,42 +55,10 @@
         margin: 0;
         color: var(--fg-dim);
         font-size: 12px;
-        line-height: 1.5;
+        line-height: 1.55;
       }
 
-      .card {
-        border: 1px solid var(--line);
-        border-radius: 10px;
-        padding: 10px 12px;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-
-      .speed-row {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-      }
-
-      .speed-row label {
-        color: var(--fg-dim);
-        white-space: nowrap;
-      }
-
-      input[type="range"] {
-        flex: 1;
-        accent-color: var(--primary);
-        min-width: 0;
-      }
-
-      #speedOut {
-        min-width: 62px;
-        text-align: right;
-        font-variant-numeric: tabular-nums;
-      }
-
-      .row {
+      .types {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 8px;
@@ -102,34 +70,150 @@
         background: rgba(255, 255, 255, 0.06);
         color: var(--fg);
         border-radius: 8px;
-        padding: 9px 10px;
+        padding: 10px;
         font-size: 13px;
         font-family: inherit;
         cursor: pointer;
         transition: background 0.12s ease, border-color 0.12s ease;
       }
 
-      button:hover {
+      button:hover:not(:disabled) {
         background: rgba(255, 255, 255, 0.12);
       }
 
-      button:active {
-        transform: translateY(1px);
+      button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
       }
 
-      button.primary {
+      button.type.active {
+        border-color: var(--primary);
+        background: rgba(187, 134, 252, 0.18);
+      }
+
+      button.play {
         background: var(--primary);
         border-color: var(--primary);
         color: var(--primary-fg);
         font-weight: 600;
+        padding: 11px;
       }
 
-      button.primary:hover {
+      button.play:hover:not(:disabled) {
         filter: brightness(1.08);
       }
 
-      button.ghost {
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .row label {
+        color: var(--fg-dim);
+        white-space: nowrap;
+        min-width: 28px;
+      }
+
+      input[type="range"] {
+        flex: 1;
+        min-width: 0;
+        accent-color: var(--primary);
+      }
+
+      input[type="text"],
+      input[type="url"],
+      input[type="number"] {
+        flex: 1;
+        min-width: 0;
+        background: rgba(0, 0, 0, 0.3);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        color: var(--fg);
+        padding: 7px 9px;
+        font-family: inherit;
+        font-size: 13px;
+      }
+
+      button.mini {
+        flex: 0 0 auto;
+        padding: 7px 10px;
+        font-size: 12px;
+      }
+
+      input[type="color"] {
+        width: 34px;
+        height: 28px;
+        padding: 0;
+        border: 1px solid var(--line);
+        border-radius: 6px;
         background: transparent;
+      }
+
+      select {
+        flex: 1;
+        min-width: 0;
+        background: rgba(0, 0, 0, 0.3);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        color: var(--fg);
+        padding: 7px 9px;
+        font-family: inherit;
+        font-size: 13px;
+      }
+
+      output {
+        min-width: 58px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .seg {
+        display: flex;
+        flex: 1;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+
+      .seg button {
+        flex: 1;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        padding: 7px 8px;
+        font-size: 12px;
+      }
+
+      .seg button + button {
+        border-left: 1px solid var(--line);
+      }
+
+      .seg button.active {
+        background: rgba(187, 134, 252, 0.22);
+        font-weight: 600;
+      }
+
+      .check {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--fg-dim);
+        font-size: 12px;
+        cursor: pointer;
+      }
+
+      .check input {
+        accent-color: var(--primary);
       }
 
       .status {
@@ -138,43 +222,101 @@
         border-top: 1px solid var(--line);
         color: var(--fg-dim);
         font-size: 12px;
-        font-variant-numeric: tabular-nums;
+        line-height: 1.5;
       }
 
-      .foot {
-        margin: 0;
-        color: var(--fg-dim);
-        font-size: 11px;
-        line-height: 1.5;
-        opacity: 0.85;
+      .hidden {
+        display: none;
       }
     </style>
   </head>
   <body>
-    <h1><span class="dot"></span>自动旋转</h1>
-    <p class="hint">
-      选中场景里的道具 / 角色，设定速度后点“顺时针”或“逆时针”。
-      旋转由 GM 端推进，所有玩家同步看到。
-    </p>
+    <h1><span class="dot"></span>转场</h1>
+    <p class="hint">选效果 → 选范围和时长 → 播放。房间里所有人（或仅玩家）同时看到全屏转场。</p>
+
+    <div class="types">
+      <button class="type active" data-type="fade">黑场淡入</button>
+      <button class="type" data-type="flash">白闪</button>
+      <button class="type" data-type="iris">圆形收拢</button>
+      <button class="type" data-type="wipe">卷帘</button>
+      <button class="type" data-type="custom">自定义</button>
+    </div>
 
     <div class="card">
-      <div class="speed-row">
-        <label for="speed">速度</label>
-        <input id="speed" type="range" min="5" max="360" step="5" value="45" />
-        <output id="speedOut">45°/s</output>
+      <div class="row">
+        <label for="preset">预设</label>
+        <select id="preset">
+          <option value="">不用预设（自定义）</option>
+        </select>
+      </div>
+      <div class="row hidden" id="imageRow">
+        <label for="image">图片</label>
+        <input id="image" type="url" placeholder="https://… 全屏图片地址（可留空）" />
       </div>
       <div class="row">
-        <button id="cw" class="primary">顺时针</button>
-        <button id="ccw">逆时针</button>
+        <label for="text">文字</label>
+        <input id="text" type="text" placeholder="可选：转场中间的文字，如「第二章」" />
       </div>
       <div class="row">
-        <button id="stopSelected">停止选中</button>
-        <button id="stopAll" class="ghost">全部停止</button>
+        <label for="duration">时长</label>
+        <input id="duration" type="range" min="400" max="3000" step="100" value="1200" />
+        <output id="durationOut">1.2s</output>
+      </div>
+      <div class="row">
+        <label for="color">颜色</label>
+        <input id="color" type="color" value="#000000" />
+        <div class="seg" id="audience">
+          <button class="seg-btn active" data-audience="all">所有人</button>
+          <button class="seg-btn" data-audience="players">仅玩家</button>
+        </div>
+      </div>
+      <div class="row">
+        <label for="sound">音频</label>
+        <select id="sound">
+          <option value="none">无</option>
+          <option value="bell">钟声</option>
+          <option value="boom">轰响</option>
+          <option value="whoosh">呼啸</option>
+          <option value="custom">自定义音频</option>
+        </select>
+      </div>
+      <div class="row hidden" id="audioRow">
+        <label for="audio">地址</label>
+        <input id="audio" type="url" placeholder="https://…mp3（进房间时预加载）" />
+      </div>
+      <div class="row">
+        <label for="volume">音量</label>
+        <input id="volume" type="range" min="0" max="100" step="5" value="70" />
+        <output id="volumeOut">70%</output>
+      </div>
+      <label class="check">
+        <input id="hold" type="checkbox" />
+        保持画面，直到点「解除保持」
+      </label>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <label for="automation">联动</label>
+        <select id="automation">
+          <option value="">不联动</option>
+        </select>
+        <button id="reloadAutomations" class="mini">刷新</button>
+      </div>
+      <div class="row">
+        <label for="phase">阶段</label>
+        <select id="phase"></select>
+        <span class="hint" id="phaseHint">—</span>
       </div>
     </div>
 
+    <button id="play" class="play">播放给所有人</button>
+    <div class="row">
+      <button id="preview" style="flex: 1">仅自己预览</button>
+      <button id="clear" style="flex: 1">解除保持</button>
+    </div>
+
     <p id="status" class="status">—</p>
-    <p class="foot">提示：锁定的道具也能转；旋转中的道具仍可被拖动，想固定位置请先锁定。</p>
 
     <script type="module" src="./action.js"></script>
   </body>
