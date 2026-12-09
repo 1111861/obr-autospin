@@ -133,7 +133,8 @@ GitHub Pages 开启方式：仓库 **Settings → Pages → Deploy from a branch
 | 想改什么 | 改哪里 |
 | --- | --- |
 | 仓库改名 | `manifest.json` 里三处 `/obr-transition/`，以及 `action.js` / `background.js` 里的 `BASE` 常量（**四个地方必须一致**） |
-| 加预设 | `presets.js` 里 `PRESETS` 数组加一项（`id` / `name` / `type` / `duration` / `color` / `label` / `background`），面板下拉框会自动出现，预加载也会自动带上 |
+| 统一改所有预设时长 | `presets.js` 顶部的 `DURATION_OVERRIDE`（毫秒，设 `0` 则各预设用自己写的 `duration`） |
+| 加预设 | `presets.js` 里 `RAW_PRESETS` 数组加一项（`id` / `name` / `type` / `duration` / `color` / `label` / `background`），面板下拉框会自动出现，预加载也会自动带上 |
 | 加音频预设 | 把音频传到仓库根目录（建议英文名），在 `presets.js` 的 `AUDIO_PRESETS` 里加一行 `{ id, name, url: "/obr-transition/文件名.wav" }`；面板的「音频」下拉框会自动出现，进房间时会预加载 |
 | 加一种转场 | `transition.html` 里加一段 `@keyframes`，再在 `known` 数组里加名字；`action.html` 里加一个 `<button class="type" data-type="xxx">` |
 | 时长范围 | `action.html` 的 `<input id="duration" min max step>` |
