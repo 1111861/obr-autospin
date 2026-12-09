@@ -33,7 +33,6 @@ const els = {
   audience: [...document.querySelectorAll(".seg-btn")],
   automation: document.getElementById("automation"),
   phase: document.getElementById("phase"),
-  syncPhase: document.getElementById("syncPhase"),
   phaseHint: document.getElementById("phaseHint"),
   reloadAutomations: document.getElementById("reloadAutomations"),
   hold: document.getElementById("hold"),
@@ -165,11 +164,8 @@ async function play() {
   const automationId = els.automation.value;
   if (automationId) {
     try {
-      const result = await switchToPhase(automationId, Number(els.phase.value) || 1, {
-        syncCurrentPhase: els.syncPhase.checked,
-      });
+      await switchToPhase(automationId, Number(els.phase.value) || 1);
       await refreshAutomations();
-      notify(`已切到阶段 ${result.phase}（应用 ${result.changed} 个 token）`, "INFO");
     } catch (error) {
       notify(error?.message || "阶段切换失败", "WARNING");
     }
