@@ -16,6 +16,13 @@ const MODAL_ID = "com.transition/modal";
 // 枭熊把 URL 接在"域名根"后面解析，必须带仓库前缀（部署在域名根目录时改成 "/"）
 const BASE = "/obr-transition/";
 
+/**
+ * 所有预设统一使用的时长（毫秒）。
+ * 改这一个数就能调全部预设；设 0 则回落到各预设自己写的 duration。
+ * 放在代码里而不是 presets.js，省得每次改文件 + 提交 + 等缓存。
+ */
+const PRESET_DURATION_OVERRIDE = 1100;
+
 const els = {
   types: [...document.querySelectorAll("button.type")],
   preset: document.getElementById("preset"),
@@ -144,8 +151,8 @@ function currentTrigger(extra = {}) {
     at: Date.now(),
     ...extra,
   };
-  // 选了预设且没手动改过时长 → 不传 duration，用预设自带的
-  if (durationTouched || !presetId) trigger.duration = duration;
+  // 时长统一由面板决定（预设选中时已是 PRESET_DURATION_OVERRIDE）
+  trigger.duration = duration;
   return trigger;
 }
 
@@ -388,8 +395,8 @@ function applyPreset(id) {
   const preset = findPreset(presetId);
   if (!preset) return;
   type = preset.type;
-  duration = preset.duration;
-  durationTouched = false; // 换预设时回到"用预设自带时长"
+  duration = PRESET_DURATION_OVERRIDE || preset.duration;
+  durationTouched = false; // 换预设时回到"用统一时长"
   color = preset.color;
   els.duration.value = String(duration);
   els.color.value = color;
