@@ -1,16 +1,16 @@
 {
   "name": "自动旋转 Auto Spin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "manifest_version": 1,
   "author": "you",
   "description": "让场景里的道具、角色、坐骑持续旋转，所有玩家同步看到。",
-  "icon": "icon.svg",
+  "icon": "/obr-autospin/icon.svg",
   "action": {
     "title": "自动旋转",
-    "icon": "icon.svg",
-    "popover": "action.html",
+    "icon": "/obr-autospin/icon.svg",
+    "popover": "/obr-autospin/action.html",
     "width": 320,
     "height": 430
   },
-  "background_url": "background.html"
+  "background_url": "/obr-autospin/background.html"
 }
