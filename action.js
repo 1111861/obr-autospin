@@ -1,5 +1,8 @@
 import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.1.0";
-import { PRESETS, AUDIO_PRESETS, findPreset } from "./presets.js";
+// 带时间戳动态导入：改完 presets.js 立刻生效，不受 GitHub Pages 10 分钟缓存影响
+const { PRESETS, AUDIO_PRESETS, findPreset } = await import(
+  `./presets.js?v=${Date.now()}`
+);
 import { listAutomations, switchToPhase } from "./phases.js";
 
 /**
@@ -49,6 +52,8 @@ let sound = "none";
 let volume = Number(els.volume.value) / 100;
 let isGm = false;
 let lastPlayAt = 0;
+/** 用户有没有手动拖过时长滑条：没拖过就让预设自己的 duration 生效 */
+let durationTouched = false;
 
 function effectiveSound() {
   if (sound !== "custom") return sound;
@@ -71,10 +76,11 @@ function makeId() {
 function buildUrl(trigger) {
   const params = new URLSearchParams({
     type: String(trigger.type || "fade"),
-    duration: String(trigger.duration || 1200),
     color: String(trigger.color || "#000000"),
     id: MODAL_ID,
   });
+  // 没传 duration 时由 transition 页回落到预设自带的时长
+  if (typeof trigger.duration === "number") params.set("duration", String(trigger.duration));
   if (trigger.text) params.set("text", String(trigger.text));
   if (trigger.image) params.set("image", String(trigger.image));
   if (trigger.preset) params.set("preset", String(trigger.preset));
@@ -125,10 +131,9 @@ async function openModal(url, token) {
 }
 
 function currentTrigger(extra = {}) {
-  return {
+  const trigger = {
     id: makeId(),
     type,
-    duration,
     color,
     text: els.text.value.trim(),
     image: els.image.value.trim(),
@@ -140,6 +145,9 @@ function currentTrigger(extra = {}) {
     at: Date.now(),
     ...extra,
   };
+  // 选了预设且没手动改过时长 → 不传 duration，用预设自带的
+  if (durationTouched || !presetId) trigger.duration = duration;
+  return trigger;
 }
 
 async function play() {
@@ -322,6 +330,7 @@ els.audience.forEach((button) => {
 
 els.duration.addEventListener("input", () => {
   duration = Number(els.duration.value);
+  durationTouched = true;
   renderDuration();
 });
 
@@ -384,6 +393,7 @@ function applyPreset(id) {
   if (!preset) return;
   type = preset.type;
   duration = preset.duration;
+  durationTouched = false; // 换预设时回到"用预设自带时长"
   color = preset.color;
   els.duration.value = String(duration);
   els.color.value = color;
