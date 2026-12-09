@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>自动旋转</title>
+    <style>
+      :root {
+        --bg: #1f2124;
+        --fg: #eceff1;
+        --fg-dim: #9aa0a6;
+        --line: rgba(255, 255, 255, 0.12);
+        --primary: #bb86fc;
+        --primary-fg: #101114;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+
+      body {
+        background: var(--bg);
+        color: var(--fg);
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        font-size: 13px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      h1 span.dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--primary);
+      }
+
+      .hint {
+        margin: 0;
+        color: var(--fg-dim);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .speed-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .speed-row label {
+        color: var(--fg-dim);
+        white-space: nowrap;
+      }
+
+      input[type="range"] {
+        flex: 1;
+        accent-color: var(--primary);
+        min-width: 0;
+      }
+
+      #speedOut {
+        min-width: 62px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      button {
+        appearance: none;
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--fg);
+        border-radius: 8px;
+        padding: 9px 10px;
+        font-size: 13px;
+        font-family: inherit;
+        cursor: pointer;
+        transition: background 0.12s ease, border-color 0.12s ease;
+      }
+
+      button:hover {
+        background: rgba(255, 255, 255, 0.12);
+      }
+
+      button:active {
+        transform: translateY(1px);
+      }
+
+      button.primary {
+        background: var(--primary);
+        border-color: var(--primary);
+        color: var(--primary-fg);
+        font-weight: 600;
+      }
+
+      button.primary:hover {
+        filter: brightness(1.08);
+      }
+
+      button.ghost {
+        background: transparent;
+      }
+
+      .status {
+        margin: auto 0 0;
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+        color: var(--fg-dim);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .foot {
+        margin: 0;
+        color: var(--fg-dim);
+        font-size: 11px;
+        line-height: 1.5;
+        opacity: 0.85;
+      }
+    </style>
+  </head>
+  <body>
+    <h1><span class="dot"></span>自动旋转</h1>
+    <p class="hint">
+      选中场景里的道具 / 角色，设定速度后点“顺时针”或“逆时针”。
+      旋转由 GM 端推进，所有玩家同步看到。
+    </p>
+
+    <div class="card">
+      <div class="speed-row">
+        <label for="speed">速度</label>
+        <input id="speed" type="range" min="5" max="360" step="5" value="45" />
+        <output id="speedOut">45°/s</output>
+      </div>
+      <div class="row">
+        <button id="cw" class="primary">顺时针</button>
+        <button id="ccw">逆时针</button>
+      </div>
+      <div class="row">
+        <button id="stopSelected">停止选中</button>
+        <button id="stopAll" class="ghost">全部停止</button>
+      </div>
+    </div>
+
+    <p id="status" class="status">—</p>
+    <p class="foot">提示：锁定的道具也能转；旋转中的道具仍可被拖动，想固定位置请先锁定。</p>
+
+    <script type="module" src="./action.js"></script>
+  </body>
+</html>

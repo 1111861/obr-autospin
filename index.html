@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>自动旋转 Auto Spin · 枭熊扩展</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #16181b;
+        --panel: #1f2124;
+        --line: rgba(255, 255, 255, 0.12);
+        --fg: #eceff1;
+        --dim: #9aa0a6;
+        --accent: #bb86fc;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: radial-gradient(1200px 600px at 50% -10%, #262a2f 0%, var(--bg) 60%);
+        color: var(--fg);
+        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+        display: flex;
+        justify-content: center;
+        padding: 48px 20px 64px;
+      }
+
+      main {
+        width: 100%;
+        max-width: 640px;
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: 26px;
+        letter-spacing: 0.5px;
+      }
+
+      .sub {
+        margin: 0 0 28px;
+        color: var(--dim);
+        font-size: 14px;
+        line-height: 1.7;
+      }
+
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 20px;
+        margin-bottom: 16px;
+      }
+
+      .card h2 {
+        margin: 0 0 12px;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--fg);
+      }
+
+      .url {
+        display: flex;
+        gap: 8px;
+        align-items: stretch;
+        flex-wrap: wrap;
+      }
+
+      code {
+        flex: 1;
+        min-width: 240px;
+        background: rgba(0, 0, 0, 0.35);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+        font-size: 13px;
+        color: var(--accent);
+        overflow-wrap: anywhere;
+      }
+
+      button {
+        appearance: none;
+        border: 1px solid var(--accent);
+        background: var(--accent);
+        color: #101114;
+        font-weight: 600;
+        font-family: inherit;
+        font-size: 13px;
+        border-radius: 8px;
+        padding: 10px 16px;
+        cursor: pointer;
+      }
+
+      button.secondary {
+        background: transparent;
+        color: var(--fg);
+        border-color: var(--line);
+        font-weight: 400;
+      }
+
+      button:active {
+        transform: translateY(1px);
+      }
+
+      ol {
+        margin: 0;
+        padding-left: 20px;
+        color: var(--dim);
+        font-size: 14px;
+        line-height: 1.9;
+      }
+
+      ol b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .status {
+        margin-top: 14px;
+        font-size: 12px;
+        color: var(--dim);
+      }
+
+      .status .ok {
+        color: #7ee787;
+      }
+
+      .status .bad {
+        color: #ff7b72;
+      }
+
+      footer {
+        margin-top: 28px;
+        font-size: 12px;
+        color: var(--dim);
+        line-height: 1.8;
+      }
+
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>自动旋转 · Auto Spin</h1>
+      <p class="sub">
+        枭熊（Owlbear Rodeo 2.0）扩展：让场景里的道具、角色、坐骑持续旋转，所有玩家同步看到。
+        这个页面只是落地页，扩展本体由同目录下的 <code style="all: unset">manifest.json</code> 加载。
+      </p>
+
+      <div class="card">
+        <h2>安装链接</h2>
+        <div class="url">
+          <code id="manifestUrl">…</code>
+          <button id="copy">复制</button>
+        </div>
+        <p class="status" id="status">正在检查 manifest.json…</p>
+      </div>
+
+      <div class="card">
+        <h2>安装步骤</h2>
+        <ol>
+          <li>复制上面的链接</li>
+          <li>打开枭熊房间 → 左下角 <b>Extras → Extensions → Add</b></li>
+          <li>粘贴链接 → 确认 → 在扩展列表里打开开关</li>
+          <li>选中道具，点左上角「自动旋转」图标开始</li>
+        </ol>
+      </div>
+
+      <footer>
+        文件说明：<a href="./manifest.json">manifest.json</a>（清单）·
+        <a href="./action.html">action.html</a>（控制面板）·
+        <a href="./background.html">background.html</a>（后台驱动）·
+        <a href="./README.md">README.md</a>（完整说明）
+      </footer>
+    </main>
+
+    <script>
+      const manifestUrl = new URL("./manifest.json", location.href).href;
+      const codeEl = document.getElementById("manifestUrl");
+      const statusEl = document.getElementById("status");
+      codeEl.textContent = manifestUrl;
+
+      fetch(manifestUrl, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : Promise.reject(new Error(res.status))))
+        .then((manifest) => {
+          statusEl.innerHTML = `<span class="ok">✓ 已就绪</span> · ${manifest.name} v${manifest.version}`;
+        })
+        .catch(() => {
+          statusEl.innerHTML = '<span class="bad">✗ 读不到 manifest.json</span> · 确认文件都上传到了站点根目录';
+        });
+
+      document.getElementById("copy").addEventListener("click", async () => {
+        const btn = document.getElementById("copy");
+        try {
+          await navigator.clipboard.writeText(manifestUrl);
+          btn.textContent = "已复制";
+        } catch (error) {
+          const range = document.createRange();
+          range.selectNodeContents(codeEl);
+          const selection = getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+          btn.textContent = "请按 Ctrl+C";
+        }
+        setTimeout(() => {
+          btn.textContent = "复制";
+        }, 1600);
+      });
+    </script>
+  </body>
+</html>
