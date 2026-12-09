@@ -1,28 +1,33 @@
 import OBR from "https://esm.sh/@owlbear-rodeo/sdk@3.1.0";
 
 /**
- * 自动旋转 · 后台驱动
+ * 自动旋转 · 后台驱动 v2
  * ------------------------------------------------------------
- * 道具只要在 metadata 里带一个数字 speed（度/秒），就会被持续旋转。
- * 旋转由 GM 端计算并写回 item.rotation，所以所有玩家看到的是同一个角度。
- *
- * 节拍器优先用同源 Worker（ticker.js）：隐藏 iframe 里的 setInterval
- * 会被浏览器压到 1 次/秒，Worker 不受这个限制。
+ * 关键改动（相比 v1）：
+ * 1) 角度按"时间 → 绝对角度"计算：angle = base + speed * (now - t0)，
+ *    不再依赖上一帧的角度累加，网络慢时也不会累积误差或忽快忽慢。
+ * 2) 不再串行等待：允许 2 个更新请求同时在飞，突破 IPC 往返延迟造成的 10 帧瓶颈。
+ * 3) 手动旋转道具时会自动"重新基准"，不会被强行拉回去。
  */
 
 const SPEED_KEY = "com.autospin/speed";
-const TICK_MS = 50; // 20 fps
-const REFRESH_MS = 5000; // 每 5 秒重扫一次场景，处理增删
-const STATS_MS = 2000; // 每 2 秒广播一次实际帧率
+const TICK_MS = 40; // 目标 25 次/秒
+const REFRESH_MS = 5000;
+const STATS_MS = 2000;
+const MAX_IN_FLIGHT = 2; // 同时在飞的更新请求上限
+const REBASE_THRESHOLD = 3; // 角度差超过 3° 视为被手动改过
 
 let sceneReady = false;
 let isGm = false;
-let speeds = new Map(); // itemId -> deg/s
-let lastTick = 0;
-let ticking = false;
+let inFlight = 0;
 let ticks = 0;
 let statsStart = performance.now();
 let startup = false;
+
+/** id -> { speed, base, t0 } */
+const phases = new Map();
+/** id -> 上一次发出的角度 */
+const lastSent = new Map();
 
 const channel = (() => {
   try {
@@ -37,6 +42,21 @@ function readSpeed(item) {
   return typeof raw === "number" && Number.isFinite(raw) && raw !== 0 ? raw : 0;
 }
 
+function wrap(angle) {
+  let value = angle % 360;
+  if (value < 0) value += 360;
+  return value;
+}
+
+function angleDiff(a, b) {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+function angleAt(phase, now) {
+  return wrap(phase.base + (phase.speed * (now - phase.t0)) / 1000);
+}
+
 function reportStats() {
   const now = performance.now();
   const elapsed = now - statsStart;
@@ -45,7 +65,7 @@ function reportStats() {
   ticks = 0;
   statsStart = now;
   try {
-    channel?.postMessage({ type: "stats", fps, count: speeds.size, gm: isGm });
+    channel?.postMessage({ type: "stats", fps, count: phases.size, gm: isGm });
   } catch (error) {
     /* 统计失败无所谓 */
   }
@@ -53,7 +73,7 @@ function reportStats() {
 
 function syncBadge() {
   try {
-    OBR.action.setBadgeText(speeds.size > 0 ? String(speeds.size) : undefined);
+    OBR.action.setBadgeText(phases.size > 0 ? String(phases.size) : undefined);
   } catch (error) {
     /* badge 只是装饰 */
   }
@@ -61,55 +81,75 @@ function syncBadge() {
 
 async function refresh() {
   if (!sceneReady) {
-    speeds = new Map();
+    phases.clear();
+    lastSent.clear();
     syncBadge();
     return;
   }
   try {
     const items = await OBR.scene.items.getItems();
-    const next = new Map();
+    const now = performance.now();
+    const seen = new Set();
     for (const item of items) {
       const speed = readSpeed(item);
-      if (speed !== 0) next.set(item.id, speed);
+      if (speed === 0) continue;
+      seen.add(item.id);
+      const existing = phases.get(item.id);
+      if (!existing || existing.speed !== speed) {
+        phases.set(item.id, { speed, base: item.rotation, t0: now });
+        lastSent.set(item.id, item.rotation);
+      }
     }
-    speeds = next;
+    for (const id of [...phases.keys()]) {
+      if (!seen.has(id)) {
+        phases.delete(id);
+        lastSent.delete(id);
+      }
+    }
   } catch (error) {
     /* 场景切换中读取失败，下一轮再试 */
   }
-  if (speeds.size === 0) lastTick = 0;
   syncBadge();
 }
 
 async function tick() {
-  if (!sceneReady || !isGm || ticking) return;
-  if (speeds.size === 0) {
-    lastTick = 0;
-    return;
-  }
+  if (!sceneReady || !isGm || phases.size === 0) return;
+  if (inFlight >= MAX_IN_FLIGHT) return;
 
   const now = performance.now();
-  if (lastTick === 0) lastTick = now;
-  const dt = Math.min((now - lastTick) / 1000, 5);
-  lastTick = now;
-  if (dt <= 0) return;
+  const ids = [];
+  const targets = new Map();
+  for (const [id, phase] of phases) {
+    ids.push(id);
+    targets.set(id, angleAt(phase, now));
+  }
 
-  const ids = [...speeds.keys()];
-  ticking = true;
+  inFlight += 1;
   try {
     await OBR.scene.items.updateItems(ids, (items) => {
       for (const item of items) {
-        const speed = speeds.get(item.id) ?? 0;
-        if (speed === 0) continue;
-        let next = (item.rotation + speed * dt) % 360;
-        if (next < 0) next += 360;
-        item.rotation = next;
+        const phase = phases.get(item.id);
+        const target = targets.get(item.id);
+        if (!phase || target === undefined) continue;
+
+        const sent = lastSent.get(item.id);
+        if (sent !== undefined && angleDiff(sent, item.rotation) > REBASE_THRESHOLD) {
+          // 有人手动转过：以当前角度为新基准，不硬拉回去
+          phase.base = item.rotation;
+          phase.t0 = now;
+          lastSent.set(item.id, item.rotation);
+          continue;
+        }
+
+        item.rotation = target;
+        lastSent.set(item.id, target);
       }
     });
     ticks += 1;
   } catch (error) {
-    // 道具可能被删掉：不打断循环，等下一次 refresh 同步
+    /* 道具可能被删掉：等下一次 refresh */
   } finally {
-    ticking = false;
+    inFlight -= 1;
   }
   reportStats();
 }
@@ -125,7 +165,7 @@ function startInterval() {
 function startBlobWorker() {
   try {
     const source =
-      "let t=null;onmessage=(e)=>{const d=e.data;if(d&&d.type==='start'){clearInterval(t);t=setInterval(()=>postMessage('tick'),d.ms||50);}else if(d==='stop'){clearInterval(t);t=null;}};";
+      "let t=null;onmessage=(e)=>{const d=e.data;if(d&&d.type==='start'){clearInterval(t);t=setInterval(()=>postMessage('tick'),d.ms||40);}else if(d==='stop'){clearInterval(t);t=null;}};";
     const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
     const worker = new Worker(url);
     worker.onmessage = () => {
@@ -143,7 +183,6 @@ function startBlobWorker() {
 }
 
 function startTicker() {
-  // 1) 同源 worker 文件（首选，CSP 允许 'self'）
   try {
     const worker = new Worker("./ticker.js");
     let fellBack = false;
@@ -166,10 +205,7 @@ function startTicker() {
     /* 继续尝试下一种 */
   }
 
-  // 2) Blob worker（CSP 可能拦截）
   if (startBlobWorker()) return;
-
-  // 3) 最差情况：普通定时器，会被隐藏 iframe 节流到 1 次/秒
   startInterval();
 }
 
@@ -183,8 +219,8 @@ OBR.onReady(async () => {
   OBR.scene.onReadyChange((ready) => {
     sceneReady = ready;
     if (!ready) {
-      speeds = new Map();
-      lastTick = 0;
+      phases.clear();
+      lastSent.clear();
       syncBadge();
     } else {
       void refresh();
