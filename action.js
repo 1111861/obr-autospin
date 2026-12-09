@@ -18,6 +18,22 @@ const els = {
 };
 
 let speed = Number(els.speed.value);
+let stats = null;
+
+const channel = (() => {
+  try {
+    return new BroadcastChannel("com.autospin/stats");
+  } catch (error) {
+    return null;
+  }
+})();
+
+channel?.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || data.type !== "stats") return;
+  stats = data;
+  void refreshStatus();
+});
 
 function notify(message, variant = "DEFAULT") {
   OBR.notification.show(message, variant).catch(() => {});
@@ -99,7 +115,8 @@ async function refreshStatus() {
       const value = item.metadata?.[SPEED_KEY];
       return typeof value === "number" && value !== 0;
     }).length;
-    els.status.textContent = `旋转中 ${spinning} 个 · 已选中 ${selection?.length ?? 0} 个`;
+    const fpsPart = stats ? ` · ${stats.fps.toFixed(1)} 帧/秒` : "";
+    els.status.textContent = `旋转中 ${spinning} 个 · 已选中 ${selection?.length ?? 0} 个${fpsPart}`;
   } catch (error) {
     els.status.textContent = "读取场景失败";
   }
